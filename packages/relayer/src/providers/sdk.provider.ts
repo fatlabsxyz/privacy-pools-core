@@ -18,10 +18,11 @@ import { Address, createWalletClient, http, publicActions, TransactionReceipt } 
 import { privateKeyToAccount } from "viem/accounts";
 import { abi as EntrypointRelayAbi, assetConfigAbi } from "../abis/entrypoint.abi.js";
 import { RelayerConfig } from "../config/index.js";
-import { Web3Provider } from "./web3.provider.js";
+import { web3Provider } from "./web3.provider.js";
 import { ConfigError, RelayerError, SdkError } from "../exceptions/base.exception.js";
 import { WithdrawalPayload } from "../interfaces/relayer/request.js";
 import { ChainId } from "../types.js";
+import { EntrypointAssetConfig } from "../types/sdk.types.js";
 import { SdkProviderInterface } from "../types/sdk.types.js";
 import { createChainObjectFromBrandedChainId } from "../utils.js";
 
@@ -42,19 +43,14 @@ export type WalletPublicClient<
 >;
 
 
-/**
- * Class representing the SDK provider for interacting with Privacy Pool SDK.
- */
-export interface EntrypointAssetConfig {
-  pool: Address;
-  minimumDepositAmount: bigint;
-  vettingFeeBPS: bigint;
-  maxRelayFeeBPS: bigint;
-}
-
 /** How long an on-chain asset config is served from cache. It only changes on owner action. */
 const ASSET_CONFIG_CACHE_TTL_MS = 60_000;
 
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+/**
+ * Class representing the SDK provider for interacting with Privacy Pool SDK.
+ */
 export class SdkProvider implements SdkProviderInterface {
   /** Instance of the PrivacyPoolSDK. */
   private sdk: PrivacyPoolSDK;
@@ -168,13 +164,6 @@ export class SdkProvider implements SdkProviderInterface {
   }
 
   /**
-   * Converts a scope value to an asset address.
-   *
-   * @param {bigint} scope - The scope value.
-   * @param {ChainId} chainId - The chain ID.
-   * @returns {Promise<{ poolAddress: Address; assetAddress: Address; }>} - A promise resolving to the asset address.
-   */
-  /**
    * Fetches the on-chain asset configuration from the Entrypoint (pool address,
    * minimum deposit, vetting fee and max relay fee), cached for a short TTL.
    *
@@ -194,7 +183,7 @@ export class SdkProvider implements SdkProviderInterface {
 
     const chainConfig = new RelayerConfig().chain(chainId);
     const entrypointAddress = await chainConfig.entrypointAddress();
-    const client = await new Web3Provider().client(chainId);
+    const client = await web3Provider.client(chainId);
 
     let pool: Address, minimumDepositAmount: bigint, vettingFeeBPS: bigint, maxRelayFeeBPS: bigint;
     try {
@@ -210,8 +199,8 @@ export class SdkProvider implements SdkProviderInterface {
 
     // An unregistered asset resolves to an all-zero config; surface it instead of
     // letting a maxRelayFeeBPS of 0 reject every fee downstream.
-    if (pool === "0x0000000000000000000000000000000000000000") {
-      throw SdkError.assetConfigError(new Error(`Asset ${assetAddress} is not registered on Entrypoint ${entrypointAddress}`));
+    if (pool === ZERO_ADDRESS) {
+      throw SdkError.assetNotRegistered(`Asset ${assetAddress} is not registered on Entrypoint ${entrypointAddress}`);
     }
 
     const config: EntrypointAssetConfig = { pool, minimumDepositAmount, vettingFeeBPS, maxRelayFeeBPS };
@@ -219,6 +208,13 @@ export class SdkProvider implements SdkProviderInterface {
     return config;
   }
 
+  /**
+   * Converts a scope value to an asset address.
+   *
+   * @param {bigint} scope - The scope value.
+   * @param {ChainId} chainId - The chain ID.
+   * @returns {Promise<{ poolAddress: Address; assetAddress: Address; }>} - A promise resolving to the asset address.
+   */
   async scopeData(
     scope: bigint,
     chainId: ChainId,
@@ -261,3 +257,5 @@ export function formatProof(proof: WithdrawalProof) {
     pubSignals: proof.publicSignals.map(bigintToHex),
   };
 }
+
+export const sdkProvider = new SdkProvider();

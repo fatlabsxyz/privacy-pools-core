@@ -5,7 +5,7 @@ import {
   isExceptionToken,
   RelayerConfig
 } from "../../config/index.js";
-import { QuoterError } from "../../exceptions/base.exception.js";
+import { ErrorCode, QuoterError, RelayerError } from "../../exceptions/base.exception.js";
 import { createModuleLogger } from "../../logger/index.js";
 import { QuoteRequest } from "../../middlewares/index.js";
 import { sdkProvider, web3Provider } from "../../providers/index.js";
@@ -82,7 +82,21 @@ export async function relayQuoteHandler(
 
     // The Entrypoint reverts any relay whose fee exceeds the pool's maxRelayFeeBPS,
     // so refuse to quote (and sign a commitment for) a fee that can never be relayed.
-    const { maxRelayFeeBPS } = await sdkProvider.getAssetConfig(chainId, asset);
+    // Fail closed: without the cap we could sign a commitment the Entrypoint rejects.
+    let maxRelayFeeBPS: bigint;
+    try {
+      ({ maxRelayFeeBPS } = await sdkProvider.getAssetConfig(chainId, asset));
+    } catch (e) {
+      if (e instanceof RelayerError && e.code === ErrorCode.ASSET_NOT_SUPPORTED) {
+        return next(QuoterError.assetNotSupported(`Asset ${asset} has no pool on chain ${chainId}`));
+      }
+      logger.error("Failed to read pool config", {
+        chain_id: chainId,
+        asset,
+        error: e instanceof Error ? e.message : String(e),
+      });
+      return next(QuoterError.poolConfigUnavailable(`Could not read max relay fee for asset ${asset} on chain ${chainId}`));
+    }
     if (feeBPS > maxRelayFeeBPS) {
       // The variable part of the fee scales with 1/amount, so the smallest amount
       // that fits under the pool cap at the current gas price is:

@@ -282,8 +282,8 @@ export class WithdrawalValidationError extends RelayerError {
 }
 
 export class SdkError extends RelayerError {
-  constructor(message: string, details?: Record<string, unknown> | string) {
-    super(message, ErrorCode.SDK_ERROR, details);
+  constructor(message: string, details?: Record<string, unknown> | string, code: ErrorCode = ErrorCode.SDK_ERROR) {
+    super(message, code, details);
     this.name = this.constructor.name;
   }
 
@@ -293,6 +293,11 @@ export class SdkError extends RelayerError {
 
   public static assetConfigError(error: Error) {
     return new SdkError(`SdkError: ASSET_CONFIG_ERROR ${error.message}`);
+  }
+
+  /** The asset has no pool on the Entrypoint (all-zero `assetConfig`). */
+  public static assetNotRegistered(details: string) {
+    return new SdkError("SdkError: ASSET_NOT_REGISTERED", details, ErrorCode.ASSET_NOT_SUPPORTED);
   }
 }
 
@@ -338,6 +343,11 @@ export class QuoterError extends RelayerError {
   public static extraGasNotSupported(
   details?: Record<string, unknown> | string) {
     return new QuoterError("Extra gas is not supported", ErrorCode.UNSUPPORTED_FEATURE, details);
+  }
+
+  public static poolConfigUnavailable(
+  details?: Record<string, unknown> | string) {
+    return new QuoterError("Could not read the pool's on-chain configuration", ErrorCode.QUOTE_ERROR, details);
   }
 
   public static feeExceedsPoolMax(

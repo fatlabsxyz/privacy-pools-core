@@ -20,7 +20,13 @@ const DYNAMIC_MIN_PAD = 2n;
 /** How long a computed dynamic minimum is served from cache. */
 const DYNAMIC_MIN_CACHE_TTL_MS = 60_000;
 
-const dynamicMinCache = new Map<string, { min: bigint | undefined; fetchedAt: number; }>();
+/**
+ * How long a failed computation is remembered, so an outage of the RPC or the
+ * swap quoter doesn't turn every /details call into another slow failing probe.
+ */
+const DYNAMIC_MIN_FAILURE_TTL_MS = 15_000;
+
+const dynamicMinCache = new Map<string, { min: bigint | undefined; expiresAt: number; }>();
 
 /**
  * Computes the smallest withdrawal amount whose relay fee fits under the pool's
@@ -41,7 +47,7 @@ async function dynamicMinWithdrawAmount(
 ): Promise<bigint | undefined> {
   const cacheKey = `${chainId}:${assetAddress.toLowerCase()}`;
   const cached = dynamicMinCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < DYNAMIC_MIN_CACHE_TTL_MS) {
+  if (cached && Date.now() < cached.expiresAt) {
     return cached.min;
   }
 
@@ -75,10 +81,11 @@ async function dynamicMinWithdrawAmount(
       asset: assetAddress,
       error: error instanceof Error ? error.message : String(error),
     });
+    dynamicMinCache.set(cacheKey, { min: undefined, expiresAt: Date.now() + DYNAMIC_MIN_FAILURE_TTL_MS });
     return undefined;
   }
 
-  dynamicMinCache.set(cacheKey, { min, fetchedAt: Date.now() });
+  dynamicMinCache.set(cacheKey, { min, expiresAt: Date.now() + DYNAMIC_MIN_CACHE_TTL_MS });
   return min;
 }
 

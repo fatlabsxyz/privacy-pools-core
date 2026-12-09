@@ -1,5 +1,7 @@
 import { Address, getAddress } from "viem";
-import { uniswapProvider, cowProvider, web3Provider } from "./index.js";
+import { uniswapProvider } from "./uniswap/uniswap.provider.js";
+import { cowProvider } from "./cow/cow.provider.js";
+import { web3Provider } from "./web3.provider.js";
 import { FRAXUSD_ADDRESS, FXUSD_ADDRESS, WOETH_ADDRESS, YUSND_ADDRESS } from "../config/index.js";
 import { ChainId } from "../types.js";
 import { createModuleLogger } from "../logger/index.js";
@@ -27,6 +29,9 @@ const ONE_WOETH = 10n ** 18n;
 /** The vault rate only accrues yield, so it moves slowly; cache to avoid an RPC call per quote. */
 const WOETH_RATE_CACHE_TTL_MS = 300_000;
 
+/** After a failed read, serve the fallback this long before retrying the RPC. */
+const WOETH_FALLBACK_CACHE_TTL_MS = 30_000;
+
 /** Fallback rate if the on-chain read fails (~the rate as of 2026). */
 const WOETH_FALLBACK_RATE = { num: 117n, den: 100n };
 
@@ -50,11 +55,12 @@ export class QuoteProvider {
     return { num: valueOut.amount, den: amountIn, path };
   }
 
-  private woethRateCache?: { num: bigint; den: bigint; fetchedAt: number; };
+  private woethRateCache = new Map<ChainId, { num: bigint; den: bigint; expiresAt: number; }>();
 
   private async woethRate(chainId: ChainId, woethAddress: Address): Promise<{ num: bigint; den: bigint; }> {
-    if (this.woethRateCache && Date.now() - this.woethRateCache.fetchedAt < WOETH_RATE_CACHE_TTL_MS) {
-      return this.woethRateCache;
+    const cached = this.woethRateCache.get(chainId);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached;
     }
     try {
       const client = await web3Provider.client(chainId);
@@ -65,8 +71,9 @@ export class QuoteProvider {
         args: [ONE_WOETH],
       });
       if (assets > 0n) {
-        this.woethRateCache = { num: assets, den: ONE_WOETH, fetchedAt: Date.now() };
-        return this.woethRateCache;
+        const rate = { num: assets, den: ONE_WOETH, expiresAt: Date.now() + WOETH_RATE_CACHE_TTL_MS };
+        this.woethRateCache.set(chainId, rate);
+        return rate;
       }
       logger.warn("WOETH convertToAssets returned 0, using fallback rate");
     } catch (error) {
@@ -74,6 +81,7 @@ export class QuoteProvider {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+    this.woethRateCache.set(chainId, { ...WOETH_FALLBACK_RATE, expiresAt: Date.now() + WOETH_FALLBACK_CACHE_TTL_MS });
     return WOETH_FALLBACK_RATE;
   }
 
@@ -117,7 +125,7 @@ export class QuoteProvider {
         getAddress(addressIn) === getAddress(FXUSD_ADDRESS)
       )
     ) {
-      console.log("quoting native token in USDC")
+      logger.debug("Quoting native token in USDC", { chain_id: chainId, asset: addressIn });
       return this.quoteNativeTokenInStablesUniswap(chainId, amountIn);
     } else if (chainId === 1 && getAddress(addressIn) === getAddress(WOETH_ADDRESS)) {
       return this.quoteNativeTokenInWoeth(chainId, addressIn, amountIn);
@@ -136,3 +144,5 @@ export class QuoteProvider {
     return {num: quote.valueOut.amount, den: quote.valueIn.amount, path: quote.path}
   }
 }
+
+export const quoteProvider = new QuoteProvider();
